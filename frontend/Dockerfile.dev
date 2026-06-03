@@ -1,0 +1,19 @@
+# ── AskNova Frontend — Development Image ────────────────────────────────────
+# Used by docker-compose.yml for hot-reload Vite dev server
+# ────────────────────────────────────────────────────────────────────────────
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Install dependencies first (layer cache optimization)
+COPY package.json package-lock.json* ./
+RUN npm install
+
+# Copy all source code
+COPY . .
+
+# Expose Vite dev server port (matches vite.config.ts)
+EXPOSE 3000
+
+# Default: start Vite dev server (overridden by compose command)
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "3000"]
