@@ -60,6 +60,22 @@ def get_connection(dataset_id: str, file_path: str) -> duckdb.DuckDBPyConnection
                     f"Unsupported file type '{suffix}' for SQL processing"
                 )
 
+            # Sanitize column names to be safe SQL identifiers
+            # This prevents LLMs from outputting unescaped unicode (like emojis) in SQL
+            clean_columns = []
+            for col in df.columns:
+                clean_col = str(col)
+                clean_col = re.sub(r'[^a-zA-Z0-9_]+', '_', clean_col).strip('_')
+                if not clean_col or clean_col[0].isdigit():
+                    clean_col = 'col_' + clean_col
+                base_col = clean_col
+                counter = 1
+                while clean_col in clean_columns:
+                    clean_col = f"{base_col}_{counter}"
+                    counter += 1
+                clean_columns.append(clean_col)
+            df.columns = clean_columns
+
             conn = duckdb.connect(database=":memory:")
             conn.register("data", df)
             _duckdb_connections[dataset_id] = conn
@@ -233,7 +249,7 @@ def generate_and_execute(
         f"SQL query: {sql_query}\n\n"
         f"Query results:\n{result_json}\n\n"
         "Instructions:\n"
-        "- Answer in plain English.\n"
+        "- Answer in the SAME LANGUAGE as the user's question.\n"
         "- Reference specific numbers and values from the results.\n"
         "- If the results are empty, explain that the query returned no data.\n"
         "- Do not mention the SQL query in your answer unless it helps explain the result.\n"
@@ -337,7 +353,7 @@ def generate_and_execute_stream(
         f"SQL query: {sql_query}\n\n"
         f"Query results:\n{result_json}\n\n"
         "Instructions:\n"
-        "- Answer in plain English.\n"
+        "- Answer in the SAME LANGUAGE as the user's question.\n"
         "- Reference specific numbers and values from the results.\n"
         "- If the results are empty, explain that the query returned no data.\n"
         "- Do not mention the SQL query in your answer unless it helps explain the result.\n"

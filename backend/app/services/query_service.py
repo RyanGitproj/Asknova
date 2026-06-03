@@ -244,65 +244,70 @@ class QueryService:
         source_passages: list[dict] | None = None
         assistant_metadata: dict = {}
 
-        if dataset.file_type in ("csv", "xlsx"):
-            # SQL pipeline — generate & execute synchronously, then stream answer
-            result = sql_service.generate_and_execute_stream(
-                dataset_id=str(dataset_id),
-                file_path=dataset.file_path,
-                question=request.question,
-                llm_provider=llm_provider,
-            )
-            sql_query = result["sql_query"]
-            result_table = result["result_table"]
-            answer_prompt = result["answer_prompt"]
-            assistant_metadata = {
-                "sql_query": sql_query,
-                "result_row_count": len(result_table),
-                "result_table": result_table,
-            }
-
-            # Stream tokens from the LLM
-            for token in llm_provider.stream(prompt=answer_prompt):
-                answer_parts.append(token)
-                yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
-
-        elif dataset.file_type == "pdf":
-            # RAG pipeline — retrieve passages synchronously, then stream answer
-            result = rag_service.retrieve_passages(
-                dataset_id=str(dataset_id),
-                question=request.question,
-            )
-            source_passages = result["source_passages"]
-            answer_prompt = result["answer_prompt"]
-            assistant_metadata = {
-                "source_count": len(source_passages),
-                "source_pages": list(
-                    {p["page"] for p in source_passages if "page" in p}
-                ),
-                "source_passages": source_passages,
-            }
-
-            if answer_prompt is None:
-                # No relevant passages found
-                fallback_answer = (
-                    "I could not find any relevant passages in the document "
-                    "to answer your question."
+        try:
+            if dataset.file_type in ("csv", "xlsx"):
+                # SQL pipeline — generate & execute synchronously, then stream answer
+                result = sql_service.generate_and_execute_stream(
+                    dataset_id=str(dataset_id),
+                    file_path=dataset.file_path,
+                    question=request.question,
+                    llm_provider=llm_provider,
                 )
-                answer_parts.append(fallback_answer)
-                yield f"data: {json.dumps({'type': 'token', 'content': fallback_answer})}\n\n"
-            else:
+                sql_query = result["sql_query"]
+                result_table = result["result_table"]
+                answer_prompt = result["answer_prompt"]
+                assistant_metadata = {
+                    "sql_query": sql_query,
+                    "result_row_count": len(result_table),
+                    "result_table": result_table,
+                }
+
                 # Stream tokens from the LLM
                 for token in llm_provider.stream(prompt=answer_prompt):
                     answer_parts.append(token)
                     yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
 
-        else:
-            unsupported_msg = (
-                f"Unsupported file type '{dataset.file_type}'. "
-                "Only CSV, XLSX, and PDF files are supported for querying."
-            )
-            answer_parts.append(unsupported_msg)
-            yield f"data: {json.dumps({'type': 'token', 'content': unsupported_msg})}\n\n"
+            elif dataset.file_type == "pdf":
+                # RAG pipeline — retrieve passages synchronously, then stream answer
+                result = rag_service.retrieve_passages(
+                    dataset_id=str(dataset_id),
+                    question=request.question,
+                )
+                source_passages = result["source_passages"]
+                answer_prompt = result["answer_prompt"]
+                assistant_metadata = {
+                    "source_count": len(source_passages),
+                    "source_pages": list(
+                        {p["page"] for p in source_passages if "page" in p}
+                    ),
+                    "source_passages": source_passages,
+                }
+
+                if answer_prompt is None:
+                    # No relevant passages found
+                    fallback_answer = (
+                        "I could not find any relevant passages in the document "
+                        "to answer your question."
+                    )
+                    answer_parts.append(fallback_answer)
+                    yield f"data: {json.dumps({'type': 'token', 'content': fallback_answer})}\n\n"
+                else:
+                    # Stream tokens from the LLM
+                    for token in llm_provider.stream(prompt=answer_prompt):
+                        answer_parts.append(token)
+                        yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+
+            else:
+                unsupported_msg = (
+                    f"Unsupported file type '{dataset.file_type}'. "
+                    "Only CSV, XLSX, and PDF files are supported for querying."
+                )
+                answer_parts.append(unsupported_msg)
+                yield f"data: {json.dumps({'type': 'token', 'content': unsupported_msg})}\n\n"
+        except Exception as exc:
+            logger.error("Error during streaming response: %s", exc)
+            yield f"data: {json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+            return
 
         # Step 5 — persist the assistant message with metadata
         full_answer = "".join(answer_parts)

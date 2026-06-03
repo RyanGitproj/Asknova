@@ -78,7 +78,12 @@ async def free_chat(
     Uses the configured LLM provider directly — no data lookup, no conversation persistence.
     """
     provider = get_llm_provider(body.llm_provider)
-    answer = provider.ask(prompt=body.question)
+    prompt = (
+        "You are a helpful AI assistant. Answer the user's question clearly and concisely. "
+        "IMPORTANT: You must answer in the SAME LANGUAGE as the user's question.\n\n"
+        f"User question: {body.question}"
+    )
+    answer = provider.ask(prompt=prompt)
     used_provider = body.llm_provider or settings.LLM_PROVIDER
     return FreeChatResponse(
         answer=answer,
